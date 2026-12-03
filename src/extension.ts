@@ -62,6 +62,16 @@ export function activate(context: vscode.ExtensionContext) {
 			return;
 		}
 
+		// Try to get file from active tab (for any file without text editor, e.g., preview modes, custom editors)
+		const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
+		if (activeTab?.input) {
+			const input = activeTab.input as { uri?: vscode.Uri };
+			if (input.uri) {
+				handleFileOnlyDeepLink(input.uri);
+				return;
+			}
+		}
+
 		// No active editor found
 		vscode.window.showInformationMessage('No active editor found.');
 	});
@@ -75,23 +85,55 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(copyLinkCommand, onDidOpenNotebook, onDidChangeActiveNotebookEditor);
 }
 
+// Handle deeplink generation for files without position info (e.g., preview modes, custom editors, binary files)
+function handleFileOnlyDeepLink(uri: vscode.Uri) {
+	const filePath = uri.fsPath;
+	const encodedPath = encodeURI(uri.path);
+	const baseName = path.basename(filePath);
+
+	const deeplink = `vscode://file${encodedPath}`;
+	const link = `[${baseName}](${deeplink})`;
+
+	vscode.env.clipboard.writeText(link).then(
+		() => {
+			vscode.window.showInformationMessage('DeepLink (file only) copied to clipboard!');
+		},
+		(error) => {
+			vscode.window.showErrorMessage(`Failed to copy deeplink: ${error}`);
+		}
+	);
+}
+
 // Handle deeplink generation for text files
 function handleTextFileDeepLink(editor: vscode.TextEditor) {
 	const documentUri = editor.document.uri;
 	const filePath = editor.document.fileName;
-	const cursorPosition = editor.selection.active;
-	const line = cursorPosition.line + 1;
-	const column = cursorPosition.character + 1;
-
 	const encodedPath = encodeURI(documentUri.path);
-	const deeplink = `vscode://file${encodedPath}:${line}:${column}`;
-
 	const baseName = path.basename(filePath);
-	const link = `[${baseName}:${line}:${column}](${deeplink})`;
+
+	let deeplink: string = `vscode://file${encodedPath}`;
+	let link: string = `[${baseName}](${deeplink})`;
+	let hasPosition = false;
+
+	try {
+		const cursorPosition = editor.selection?.active;
+		if (cursorPosition && typeof cursorPosition.line === 'number' && typeof cursorPosition.character === 'number') {
+			const line = cursorPosition.line + 1;
+			const column = cursorPosition.character + 1;
+			deeplink = `vscode://file${encodedPath}:${line}:${column}`;
+			link = `[${baseName}:${line}:${column}](${deeplink})`;
+			hasPosition = true;
+		}
+	} catch {
+		// Ignore errors when getting cursor position
+	}
 
 	vscode.env.clipboard.writeText(link).then(
 		() => {
-			vscode.window.showInformationMessage('DeepLink (with cursor position) copied to clipboard!');
+			const message = hasPosition 
+				? 'DeepLink (with cursor position) copied to clipboard!'
+				: 'DeepLink (file only) copied to clipboard!';
+			vscode.window.showInformationMessage(message);
 		},
 		(error) => {
 			vscode.window.showErrorMessage(`Failed to copy deeplink: ${error}`);
